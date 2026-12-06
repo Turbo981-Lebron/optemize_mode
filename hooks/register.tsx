@@ -261,14 +261,13 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Progress, Button } = $.ui.resolve(e)
     await read($, tick) // redraw whenever something moved
-    const [usage, agents, now, m, r, c, lg, tk, td] = await Promise.all([
+    const [usage, agents, now, m, r, c, tk, td] = await Promise.all([
       $.session.usage(),
       $.agent.list(),
       $.clock.now(),
       read($, mode),
       read($, routes),
       read($, counts),
-      read($, log),
       read($, tasks),
       read($, todos),
     ])
@@ -459,22 +458,6 @@ export const register: Register = on => {
                 </Box>
               )
             })()}
-
-            {lg.length > 0 && (
-              <Box flexDirection="column">
-                <Text dimColor bold>Recent</Text>
-                {lg.slice(-5).reverse().map(l => (
-                  <Text wrap="truncate-end">
-                    <Text color={TIER_COLOR[l.route.tier]}>● </Text>
-                    <Text>{EFFORT_LABEL[l.route.effort]}</Text>
-                    <Text dimColor>
-                      {l.who === 'main' ? '' : ` · agent on ${shortModel(l.route.model)}`} · {l.route.reason} ·{' '}
-                      {ago(now - l.at)} ago
-                    </Text>
-                  </Text>
-                ))}
-              </Box>
-            )}
 
             <Text dimColor>Tip: start a message with !fast, !std, !deep or !max</Text>
           </Box>,
