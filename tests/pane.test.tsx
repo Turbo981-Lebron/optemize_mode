@@ -1,0 +1,61 @@
+import { expect, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'mission-control',
+  component: 'Pane',
+  requestId: 'mission-control',
+  props: {
+    title: 'Mission Control',
+    isFocused: false,
+    bodyColumns: 80,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+function engine(on: any) {
+  let next = 0
+  on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 90_000 }))
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: { tokens: 42000, window: 200000, percent: 21 },
+      rateLimits: [{ kind: 'five_hour', percentUsed: 37 }],
+      cost: { usd: 1.234 },
+    },
+  }))
+  on('agent.list', () => ({
+    value: [
+      { id: 'a1', description: 'scan repo for TODOs', type: 'Explore', status: 'running', kind: 'local_agent',
+        taskStatus: 'running', label: '', startTime: 0, cwd: '/', model: 'claude-haiku-5-5', tokenCount: 5300,
+        tokenSamples: [], hasRow: true, cost: { usd: 0.01 } },
+    ],
+  }))
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('tool.call', (_: any, e: any) =>
+    e.tool === 'TaskCreate' ? { result: { task: { id: String(++next), subject: e.subject } } } : { result: { success: true } })
+}
+
+test('pane shows usage, threads and progress; router picks tiers', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Build the API', description: 'x' })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Write tests', description: 'x' })
+  await $.tool.call({ tool: 'TaskUpdate', taskId: '1', status: 'completed' })
+  await $.prompt.submit({ text: 'refactor the auth module to use sessions' } as any)
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /Cost so far/ }))?.text).toContain('$1.23')
+    expect(await ui.find({ type: 'Text', text: /scan repo for TODOs/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /✓ Build the API/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /○ Write tests/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /main → opus\/high/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
