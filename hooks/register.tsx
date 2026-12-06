@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Effort, Route, RouteLog, RouterMode, TaskRow, RouteTier } from '../types'
 
@@ -89,6 +89,30 @@ const shortModel = (m?: string) =>
   !m ? '—' : /haiku/i.test(m) ? 'haiku' : /sonnet/i.test(m) ? 'sonnet' : /opus/i.test(m) ? 'opus' : /fable/i.test(m) ? 'fable' : m
 const STATUS_MARK: Record<string, string> = {
   running: '▶', pending: '○', waiting: '…', idle: '◌', completed: '✓', failed: '✗', killed: '■', paused: '‖',
+}
+
+const level = (pct: number) => (pct >= 85 ? 'error' : pct >= 60 ? 'warning' : 'success')
+const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly limit' }
+const STATUS_COLOR: Record<string, string> = {
+  running: 'claude', pending: 'subtle', waiting: 'warning', idle: 'subtle',
+  completed: 'success', failed: 'error', killed: 'error', paused: 'warning',
+}
+const TIER_COLOR: Record<RouteTier, string> = { light: 'success', standard: 'suggestion', heavy: 'warning' }
+const BARS = '▁▂▃▄▅▆▇█'
+function spark(samples: readonly number[]): string {
+  if (samples.length < 2) return ''
+  const lo = Math.min(...samples)
+  const span = Math.max(...samples) - lo || 1
+  return samples.slice(-10).map(v => BARS[Math.round(((v - lo) / span) * 7)]).join('')
+}
+function clock(iso: string): string {
+  const d = new Date(iso)
+  return isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+async function setMode($: EngineInterface, next: RouterMode) {
+  await update($, mode, () => next)
+  $.ui.status(next === 'off' ? undefined : `router: ${next}`)
 }
 
 // ---------------------------------------------------------------- module
@@ -217,7 +241,7 @@ export const register: Register = on => {
   // ---------------------------------------------------------------- pane
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Progress } = $.ui.resolve(e)
+    const { Box, Text, Progress, Button } = $.ui.resolve(e)
     await read($, tick) // redraw whenever something moved
     const [usage, agents, now, m, r, c, lg, tk, td] = await Promise.all([
       $.session.usage(),
@@ -235,95 +259,161 @@ export const register: Register = on => {
     const done = parts.filter(p => p.status === 'completed').length
     const ctx = usage.context
     const live = agents.filter(a => a.status === 'running' || a.status === 'pending' || a.status === 'waiting')
-    const recent = agents.filter(a => !live.includes(a)).slice(-5)
+    const recent = agents.filter(a => !live.includes(a)).slice(-4)
     const agentTokens = agents.reduce((n, a) => n + a.tokenCount, 0)
+    const hours = Math.max((now - usage.startedAt) / 3_600_000, 1 / 60)
+    const burn = usage.cost ? usage.cost.usd / hours : undefined
+
+    const card = (title: string, right: string, body: RenderChildren) => (
+      <Box flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1}>
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text bold color="claude">{title}</Text>
+          <Text dimColor>{right}</Text>
+        </Box>
+        {body}
+      </Box>
+    )
 
     return (
       <Box flexDirection="column" gap={1}>
         {/* ---------------- usage */}
-        <Box flexDirection="column">
-          <Text bold>USAGE</Text>
-          <Text>
-            Cost so far: <Text bold>{money(usage.cost?.usd)}</Text>
-            {usage.cost?.hasUnknownPrice ? <Text dimColor> (some models unpriced)</Text> : ''}
-            {'   '}Session: {ago(now - usage.startedAt)}
-          </Text>
-          <Progress
-            label="Context"
-            value={ctx.tokens ?? 0}
-            max={ctx.window}
-            valueText={`${kTok(ctx.tokens)} / ${kTok(ctx.window)} (${Math.round(ctx.percent ?? 0)}%)`}
-          />
-          {usage.rateLimits.map(l => (
-            <Progress
-              label={`Limit ${l.kind.replace('_', ' ')}`}
-              value={l.percentUsed}
-              max={100}
-              valueText={`${Math.round(l.percentUsed)}%${l.resetsAt ? ` · resets ${l.resetsAt.slice(11, 16)}` : ''}`}
-            />
-          ))}
-          <Text dimColor>
-            Subagent tokens: {kTok(agentTokens)}
-            {usage.promptCache ? `   Prompt cache: ${usage.promptCache.isWarm ? 'warm' : 'cold'}` : ''}
-          </Text>
-        </Box>
-
-        {/* ---------------- threads */}
-        <Box flexDirection="column">
-          <Text bold>THREADS ({live.length + 1} live)</Text>
-          <Text>
-            ▶ main · {r.main ? `${m === 'full' ? shortModel(r.main.model) : 'session model'} / ${r.main.effort}` : 'session default'}
-          </Text>
-          {live.map(a => (
+        {card(
+          'USAGE',
+          ago(now - usage.startedAt),
+          <Box flexDirection="column">
             <Text>
-              {STATUS_MARK[a.status] ?? '?'} {a.name ?? a.type} · {a.description.slice(0, 40)}
+              <Text bold>{money(usage.cost?.usd)}</Text>
               <Text dimColor>
                 {'  '}
-                {shortModel(a.model)}
-                {r[a.id] ? ` / ${r[a.id]?.effort}` : a.effort ? ` / ${a.effort}` : ''} · {kTok(a.tokenCount)} tok ·{' '}
-                {money(a.cost?.usd)} · {ago(now - a.startTime)}
+                {burn === undefined ? '' : `${money(burn)}/h`}
+                {usage.cost?.hasUnknownPrice ? ' · some models unpriced' : ''}
               </Text>
             </Text>
-          ))}
-          {recent.map(a => (
+            <Progress
+              label="Context"
+              value={ctx.tokens ?? 0}
+              max={ctx.window}
+              color={level(ctx.percent ?? 0)}
+              valueText={`${kTok(ctx.tokens)} / ${kTok(ctx.window)} · ${Math.round(ctx.percent ?? 0)}%`}
+            />
+            {usage.rateLimits.map(l => (
+              <Progress
+                label={LIMIT_NAME[l.kind] ?? l.kind.replace(/_/g, ' ')}
+                value={l.percentUsed}
+                max={100}
+                color={level(l.percentUsed)}
+                valueText={`${Math.round(l.percentUsed)}%${l.resetsAt ? ` · resets ${clock(l.resetsAt)}` : ''}`}
+              />
+            ))}
             <Text dimColor>
-              {STATUS_MARK[a.status] ?? '?'} {a.name ?? a.type} · {a.description.slice(0, 40)} · {kTok(a.tokenCount)} tok ·{' '}
-              {money(a.cost?.usd)}
+              Agents {kTok(agentTokens)} tok
+              {usage.promptCache ? ` · cache ${usage.promptCache.isWarm ? 'warm' : 'cold'}` : ''}
             </Text>
-          ))}
-        </Box>
+          </Box>,
+        )}
+
+        {/* ---------------- threads */}
+        {card(
+          'THREADS',
+          `${live.length + 1} live`,
+          <Box flexDirection="column">
+            <Text wrap="truncate-end">
+              <Text color="success">● </Text>
+              <Text bold>main</Text>
+              <Text dimColor>
+                {'  '}
+                {r.main
+                  ? `${m === 'full' ? shortModel(r.main.model) : 'session model'} · ${r.main.effort}`
+                  : 'session default'}
+              </Text>
+            </Text>
+            {live.map(a => (
+              <Box flexDirection="column">
+                <Text wrap="truncate-end">
+                  <Text color={STATUS_COLOR[a.status] ?? 'subtle'}>● </Text>
+                  <Text bold>{a.name ?? a.type}</Text>
+                  <Text> {a.description}</Text>
+                </Text>
+                <Text dimColor wrap="truncate-end">
+                  {'  '}
+                  {spark(a.tokenSamples)} {shortModel(a.model)}
+                  {r[a.id] ? ` · ${r[a.id]?.effort}` : a.effort ? ` · ${a.effort}` : ''} · {kTok(a.tokenCount)} tok ·{' '}
+                  {money(a.cost?.usd)} · {ago(now - a.startTime)}
+                </Text>
+              </Box>
+            ))}
+            {recent.map(a => (
+              <Text dimColor wrap="truncate-end">
+                <Text color={STATUS_COLOR[a.status] ?? 'subtle'}>{STATUS_MARK[a.status] ?? '?'} </Text>
+                {a.name ?? a.type} {a.description} · {money(a.cost?.usd)}
+              </Text>
+            ))}
+          </Box>,
+        )}
 
         {/* ---------------- progress */}
-        <Box flexDirection="column">
-          <Text bold>PROGRESS</Text>
-          {parts.length === 0 ? (
+        {card(
+          'PROGRESS',
+          parts.length ? `${done}/${parts.length}` : '',
+          parts.length === 0 ? (
             <Text dimColor>No parts yet. They appear when the work is split into tasks.</Text>
           ) : (
             <Box flexDirection="column">
-              <Progress label="Project" value={done} max={parts.length} valueText={`${done}/${parts.length} parts`} />
+              <Progress
+                label="Project"
+                value={done}
+                max={parts.length}
+                color="success"
+                valueText={`${Math.round((done / parts.length) * 100)}%`}
+              />
               {parts.map(p => (
-                <Text dimColor={p.status === 'completed'} bold={p.status === 'in_progress'}>
-                  {p.status === 'completed' ? '✓' : p.status === 'in_progress' ? '▶' : '○'} {p.subject}
+                <Text wrap="truncate-end" dimColor={p.status === 'pending'}>
+                  <Text color={p.status === 'completed' ? 'success' : p.status === 'in_progress' ? 'claude' : 'subtle'}>
+                    {p.status === 'completed' ? '✓ ' : p.status === 'in_progress' ? '▶ ' : '○ '}
+                  </Text>
+                  <Text bold={p.status === 'in_progress'} strikethrough={p.status === 'completed'}>
+                    {p.subject}
+                  </Text>
                 </Text>
               ))}
             </Box>
-          )}
-        </Box>
+          ),
+        )}
 
         {/* ---------------- router */}
-        <Box flexDirection="column">
-          <Text bold>ROUTER · {m}</Text>
-          <Text dimColor>
-            light {c.light} · standard {c.standard} · heavy {c.heavy}   (prefix !fast !std !deep !max to force)
-          </Text>
-          {lg.slice(-4).map(l => (
-            <Text dimColor>
-              {l.who === 'main' ? 'main' : 'agent'} →{' '}
-              {l.who === 'main' && m !== 'full' ? 'session model' : shortModel(l.route.model)}/{l.route.effort} ·{' '}
-              {l.route.reason}
+        {card(
+          'ROUTER',
+          m,
+          <Box flexDirection="column">
+            <Box flexDirection="row" gap={1}>
+              {(['auto', 'full', 'off'] as const).map(choice => (
+                <Button
+                  key={`mode-${choice}`}
+                  variant={m === choice ? 'primary' : 'secondary'}
+                  onPress={() => setMode($, choice)}
+                >
+                  {choice}
+                </Button>
+              ))}
+            </Box>
+            <Text>
+              <Text color="success">light {c.light}</Text>
+              <Text dimColor> · </Text>
+              <Text color="suggestion">standard {c.standard}</Text>
+              <Text dimColor> · </Text>
+              <Text color="warning">heavy {c.heavy}</Text>
             </Text>
-          ))}
-        </Box>
+            {lg.slice(-4).reverse().map(l => (
+              <Text dimColor wrap="truncate-end">
+                <Text color={TIER_COLOR[l.route.tier]}>■ </Text>
+                {l.who === 'main' ? 'main' : 'agent'} ·{' '}
+                {l.who === 'main' && m !== 'full' ? 'session model' : shortModel(l.route.model)}/{l.route.effort} ·{' '}
+                {l.route.reason}
+              </Text>
+            ))}
+            <Text dimColor>Force: !fast !std !deep !max</Text>
+          </Box>,
+        )}
       </Box>
     )
   })
