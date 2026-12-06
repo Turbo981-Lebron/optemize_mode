@@ -105,9 +105,18 @@ function spark(samples: readonly number[]): string {
   const span = Math.max(...samples) - lo || 1
   return samples.slice(-10).map(v => BARS[Math.round(((v - lo) / span) * 7)]).join('')
 }
-function clock(iso: string): string {
-  const d = new Date(iso)
-  return isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+// The person's clock runs this many hours ahead of UTC.
+const UTC_OFFSET_HOURS = 2
+function clock(iso: string, now: number): string {
+  const t = new Date(iso).getTime()
+  if (isNaN(t)) return iso
+  const local = new Date(t + UTC_OFFSET_HOURS * 3_600_000)
+  const h24 = local.getUTCHours()
+  const h = h24 % 12 === 0 ? 12 : h24 % 12
+  const mm = String(local.getUTCMinutes()).padStart(2, '0')
+  const left = Math.max(0, Math.round((t - now) / 60_000))
+  const inText = left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left}m`
+  return `${h}:${mm} ${h24 < 12 ? 'AM' : 'PM'} (in ${inText})`
 }
 
 async function setMode($: EngineInterface, next: RouterMode) {
@@ -302,7 +311,7 @@ export const register: Register = on => {
                 value={l.percentUsed}
                 max={100}
                 color={level(l.percentUsed)}
-                valueText={`${Math.round(l.percentUsed)}%${l.resetsAt ? ` · resets ${clock(l.resetsAt)}` : ''}`}
+                valueText={`${Math.round(l.percentUsed)}%${l.resetsAt ? ` · resets ${clock(l.resetsAt, now)}` : ''}`}
               />
             ))}
             <Text dimColor>

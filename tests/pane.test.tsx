@@ -19,13 +19,13 @@ function engine(on: any) {
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', () => ({ value: undefined }))
-  on('clock.now', () => ({ value: 90_000 }))
+  on('clock.now', () => ({ value: Date.parse('2026-12-06T15:26:00Z') }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.usage', () => ({
     value: {
       startedAt: 0,
       context: { tokens: 42000, window: 200000, percent: 21 },
-      rateLimits: [{ kind: 'five_hour', percentUsed: 37 }],
+      rateLimits: [{ kind: 'five_hour', percentUsed: 37, resetsAt: '2026-12-06T17:40:00Z' }],
       cost: { usd: 1.234 },
     },
   }))
@@ -52,6 +52,7 @@ test('pane shows usage, threads and progress; router picks tiers', async ($, on)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /\$1.23/ }))?.text).toContain("$1.23")
+    expect(JSON.stringify(await ui.find({ text: /7:40 PM \(in 2h 14m\)/ }))).toContain('7:40 PM (in 2h 14m)')
     expect(await ui.find({ type: 'Text', text: /scan repo for TODOs/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /✓ Build the API/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /○ Write tests/ })).toBeDefined()
