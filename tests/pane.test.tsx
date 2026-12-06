@@ -14,14 +14,15 @@ const PANE = {
   },
 } as const
 
-function engine(on: any) {
+function engine(on: any, usage?: () => unknown) {
   let next = 0
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', () => ({ value: undefined }))
   on('clock.now', () => ({ value: Date.parse('2026-12-06T15:26:00Z') }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('session.usage', () => ({
+  if (usage) on('session.usage', () => ({ value: usage() }))
+  else on('session.usage', () => ({
     value: {
       startedAt: 0,
       context: { tokens: 42000, window: 200000, percent: 21 },
@@ -70,4 +71,27 @@ test('mode buttons switch the router', async ($, on) => {
   const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await again.find({ type: 'Text', text: /Router paused/ })).toBeDefined()
   await again.unmount()
+})
+
+test('auto steps the main model up anytime, down only when the cache is cold', async ($, on) => {
+  let isWarm = true
+  engine(on, () => ({
+    startedAt: 0, context: { tokens: 1, window: 10, percent: 10 }, rateLimits: [], promptCache: { isWarm, ttl: '5m' },
+  }))
+  const sent: string[] = []
+  on('turn.step', async function* (_: any, e: any) {
+    sent.push(e.model)
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' } as any
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const step = async (text: string, n: number) => {
+    await $.prompt.submit({ text } as any)
+    const it = ($ as any).turn.step({ turnId: `t${n}`, index: 0, model: 'claude-sonnet-5-5', messageCount: 20 })
+    for await (const _ of it) { /* drain */ }
+  }
+  await step('refactor the auth module', 1) // heavy → up to opus
+  await step('thanks', 2) // light, cache warm → stays opus
+  isWarm = false
+  await step('thanks', 3) // light, cache cold → down to haiku
+  expect(sent).toEqual(['opus', 'opus', 'haiku'])
 })

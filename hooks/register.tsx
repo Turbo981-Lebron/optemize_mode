@@ -119,9 +119,12 @@ function clock(iso: string, now: number): string {
   return `${h}:${mm} ${h24 < 12 ? 'AM' : 'PM'} (in ${inText})`
 }
 
+const ACTIVE = 'main:active'
+const MODEL_RANK: Record<string, number> = { haiku: 0, sonnet: 1, opus: 2, fable: 2 }
+const rank = (model: string) => MODEL_RANK[shortModel(model)] ?? 1
 const MODE_HELP: Record<RouterMode, string> = {
-  auto: 'Picks the effort for each message; helper agents also get a cheaper or stronger model.',
-  full: 'Also switches your main model per message. Can cost more on long chats (cache resets).',
+  auto: 'Picks model + effort per message. Steps up anytime; steps down only when it costs nothing extra.',
+  full: 'Switches model on every message, even mid-chat. Can cost more on long chats (cache resets).',
   off: 'Router paused: everything runs on your own model and effort.',
 }
 const EFFORT_LABEL: Record<Effort, string> = {
@@ -159,7 +162,7 @@ export const register: Register = on => {
       return {
         text:
           arg === 'auto'
-            ? 'Router on (auto): effort per prompt on the main thread; model + effort per subagent.'
+            ? 'Router on (auto): model + effort per message. It steps up to a stronger model anytime, and down to a cheaper one only at the start of a chat or once the cache has expired.'
             : arg === 'full'
               ? 'Router on (full): also switches the main thread model per prompt. Note: a model change re-reads the whole conversation without cache, so it can cost more on long chats.'
               : 'Router off: everything runs on the session model and effort.',
@@ -181,7 +184,7 @@ export const register: Register = on => {
     const prev = (await read($, routes)).main
     const { route, text } = routeFor(e.text, prev)
     await remember($, 'main', route)
-    $.ui.status(`→ ${m === 'full' ? shortModel(route.model) + ' / ' : ''}${route.effort} · ${route.reason}`)
+    $.ui.status(`→ ${shortModel(route.model)} / ${route.effort} · ${route.reason}`)
     return next(text === e.text ? e : { ...e, text })
   })
 
@@ -202,10 +205,42 @@ export const register: Register = on => {
     const m = await read($, mode)
     let step = e
     if (m !== 'off') {
-      const r = (await read($, routes))[e.agentId ?? 'main']
-      if (r) {
-        step = { ...e, effort: r.effort }
-        if (m === 'full' && e.agentId === undefined) step = { ...step, model: r.model }
+      const all = await read($, routes)
+      if (e.agentId !== undefined) {
+        const r = all[e.agentId]
+        if (r) step = { ...e, effort: r.effort }
+      } else if (all.main) {
+        const r = all.main
+        // Decide the main model once per message, at its first request; later
+        // requests of the same reply keep it so a reply never switches midway.
+        let active = all[ACTIVE]
+        if (e.index === 0 || !active) {
+          const current = active?.model ?? e.model
+          let model = current
+          let why = 'kept model'
+          if (m === 'full') {
+            model = r.model
+            why = 'full mode'
+          } else if (rank(r.model) > rank(current)) {
+            model = r.model
+            why = 'stepped up for a harder task'
+          } else if (rank(r.model) < rank(current)) {
+            const usage = await $.session.usage()
+            const isCold = !usage.promptCache?.isWarm
+            if (isCold || e.messageCount <= 2) {
+              model = r.model
+              why = isCold ? 'stepped down: cache had expired' : 'stepped down: new chat'
+            } else {
+              why = 'kept model: switching now would re-read the chat'
+            }
+          }
+          active = { ...r, model, reason: why }
+          const saved = active
+          await update($, routes, all2 => ({ ...all2, [ACTIVE]: saved }))
+        }
+        step = { ...e, model: active.model }
+        // Haiku takes no effort setting; send effort only where it applies.
+        if (!/haiku/i.test(active.model)) step = { ...step, effort: r.effort }
       }
     }
     const result = yield* next(step)
@@ -339,9 +374,9 @@ export const register: Register = on => {
               <Text bold>main</Text>
               <Text dimColor>
                 {'  '}
-                {r.main
-                  ? `${m === 'full' ? shortModel(r.main.model) : 'session model'} · ${r.main.effort}`
-                  : 'session default'}
+                {r[ACTIVE] && m !== 'off'
+                  ? `${shortModel(r[ACTIVE]?.model)} · ${r.main?.effort ?? ''}`
+                  : 'your model and effort'}
               </Text>
             </Text>
             {live.map(a => (
@@ -418,15 +453,19 @@ export const register: Register = on => {
             </Box>
 
             {r.main && m !== 'off' ? (
+              <Box flexDirection="column">
               <Text wrap="truncate-end">
                 <Text dimColor>Now </Text>
                 <Text bold color={TIER_COLOR[r.main.tier]}>
+                  {r[ACTIVE] ? shortModel(r[ACTIVE]?.model) : shortModel(r.main.model)} ·{' '}
                   {EFFORT_LABEL[r.main.effort]}
                 </Text>
-                <Text dimColor>
-                  {m === 'full' ? ` on ${shortModel(r.main.model)}` : ''} · {r.main.reason}
-                </Text>
+                <Text dimColor> · {r.main.reason}</Text>
               </Text>
+              {r[ACTIVE] && r[ACTIVE]?.model !== r.main.model ? (
+                <Text dimColor wrap="wrap">Wanted {shortModel(r.main.model)}: {r[ACTIVE]?.reason}</Text>
+              ) : null}
+              </Box>
             ) : (
               <Text dimColor>{m === 'off' ? 'Using your own model and effort.' : 'Waiting for your next message.'}</Text>
             )}

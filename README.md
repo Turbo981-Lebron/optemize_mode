@@ -10,8 +10,8 @@ Pane (`/mc`):
 
 Router (`/route auto | full | off | status`):
 - light → haiku / low, standard → sonnet / medium, heavy → opus / high.
-- auto (default): sets effort per prompt on the main thread, and model + effort per subagent.
-- full: also switches the main thread's model. A model change loses the prompt cache, so on long chats it can cost more.
+- auto (default): model + effort per message. Steps up to a stronger model anytime; steps down to a cheaper one only at the start of a chat or once the prompt cache has expired.
+- full: switches model on every message, even mid-chat (can cost more on long chats).
 - Force a tier by starting a prompt with `!fast`, `!std`, `!deep` or `!max`.
 - "continue" / "yes" / "go on" keep the previous route.
 
