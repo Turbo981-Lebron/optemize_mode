@@ -17,18 +17,18 @@ Router (`/route auto | full | off | status`):
 
 ## Install
 
-At the prompt of a Claude Code terminal session (replace `YOUR-GITHUB-USERNAME`):
+At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install mission-control --marketplace YOUR-GITHUB-USERNAME/claude-mods
+/plugin install mission-control --marketplace Turbo981-Lebron/optemize_mode
 ```
 
 Answer `y` to add the marketplace, then pick the user scope. From a shell:
 
 ```bash
-claude plugin install mission-control --marketplace YOUR-GITHUB-USERNAME/claude-mods
+claude plugin install mission-control --marketplace Turbo981-Lebron/optemize_mode
 ```
 
-In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `YOUR-GITHUB-USERNAME/claude-mods`, then Add plugin.
+In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `Turbo981-Lebron/optemize_mode`, then Add plugin.
 
-This repository is private: installing needs a GitHub credential on the machine (an SSH key, or `gh auth login` then `gh auth setup-git`).
+This repository is public: anyone can install the mod with the lines above.
