@@ -318,7 +318,9 @@ export const register: Register = on => {
           </Text>
           {lg.slice(-4).map(l => (
             <Text dimColor>
-              {l.who === 'main' ? 'main' : 'agent'} → {shortModel(l.route.model)}/{l.route.effort} · {l.route.reason}
+              {l.who === 'main' ? 'main' : 'agent'} →{' '}
+              {l.who === 'main' && m !== 'full' ? 'session model' : shortModel(l.route.model)}/{l.route.effort} ·{' '}
+              {l.route.reason}
             </Text>
           ))}
         </Box>

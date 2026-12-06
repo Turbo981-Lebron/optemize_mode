@@ -55,7 +55,7 @@ test('pane shows usage, threads and progress; router picks tiers', async ($, on)
     expect(await ui.find({ type: 'Text', text: /scan repo for TODOs/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /✓ Build the API/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /○ Write tests/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /main → opus\/high/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /main → session model\/high/ })).toBeDefined()
     await ui.unmount()
   }
 })
