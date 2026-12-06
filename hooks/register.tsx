@@ -91,7 +91,7 @@ const STATUS_MARK: Record<string, string> = {
   running: '▶', pending: '○', waiting: '…', idle: '◌', completed: '✓', failed: '✗', killed: '■', paused: '‖',
 }
 
-const level = (pct: number) => (pct >= 85 ? 'error' : pct >= 60 ? 'warning' : 'success')
+const level = (pct: number) => (pct >= 85 ? 'error' : pct >= 60 ? 'warning' : 'text')
 const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly limit' }
 const STATUS_COLOR: Record<string, string> = {
   running: 'claude', pending: 'subtle', waiting: 'warning', idle: 'subtle',
@@ -117,6 +117,15 @@ function clock(iso: string, now: number): string {
   const left = Math.max(0, Math.round((t - now) / 60_000))
   const inText = left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left}m`
   return `${h}:${mm} ${h24 < 12 ? 'AM' : 'PM'} (in ${inText})`
+}
+
+const MODE_HELP: Record<RouterMode, string> = {
+  auto: 'Picks the effort for each message; helper agents also get a cheaper or stronger model.',
+  full: 'Also switches your main model per message. Can cost more on long chats (cache resets).',
+  off: 'Router paused: everything runs on your own model and effort.',
+}
+const EFFORT_LABEL: Record<Effort, string> = {
+  low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra-high effort', max: 'Max effort',
 }
 
 async function setMode($: EngineInterface, next: RouterMode) {
@@ -372,7 +381,7 @@ export const register: Register = on => {
                 label="Project"
                 value={done}
                 max={parts.length}
-                color="success"
+                color="text"
                 valueText={`${Math.round((done / parts.length) * 100)}%`}
               />
               {parts.map(p => (
@@ -392,35 +401,82 @@ export const register: Register = on => {
         {/* ---------------- router */}
         {card(
           'ROUTER',
-          m,
-          <Box flexDirection="column">
-            <Box flexDirection="row" gap={1}>
-              {(['auto', 'full', 'off'] as const).map(choice => (
-                <Button
-                  key={`mode-${choice}`}
-                  variant={m === choice ? 'primary' : 'secondary'}
-                  onPress={() => setMode($, choice)}
-                >
-                  {choice}
-                </Button>
-              ))}
+          `${c.light + c.standard + c.heavy} routed`,
+          <Box flexDirection="column" gap={1}>
+            <Box flexDirection="column">
+              <Box flexDirection="row" gap={1}>
+                {(['auto', 'full', 'off'] as const).map(choice => (
+                  <Button
+                    key={`mode-${choice}`}
+                    variant={m === choice ? 'primary' : 'secondary'}
+                    onPress={() => setMode($, choice)}
+                  >
+                    {choice}
+                  </Button>
+                ))}
+              </Box>
+              <Text dimColor wrap="wrap">{MODE_HELP[m]}</Text>
             </Box>
-            <Text>
-              <Text color="success">light {c.light}</Text>
-              <Text dimColor> · </Text>
-              <Text color="suggestion">standard {c.standard}</Text>
-              <Text dimColor> · </Text>
-              <Text color="warning">heavy {c.heavy}</Text>
-            </Text>
-            {lg.slice(-4).reverse().map(l => (
-              <Text dimColor wrap="truncate-end">
-                <Text color={TIER_COLOR[l.route.tier]}>■ </Text>
-                {l.who === 'main' ? 'main' : 'agent'} ·{' '}
-                {l.who === 'main' && m !== 'full' ? 'session model' : shortModel(l.route.model)}/{l.route.effort} ·{' '}
-                {l.route.reason}
+
+            {r.main && m !== 'off' ? (
+              <Text wrap="truncate-end">
+                <Text dimColor>Now </Text>
+                <Text bold color={TIER_COLOR[r.main.tier]}>
+                  {EFFORT_LABEL[r.main.effort]}
+                </Text>
+                <Text dimColor>
+                  {m === 'full' ? ` on ${shortModel(r.main.model)}` : ''} · {r.main.reason}
+                </Text>
               </Text>
-            ))}
-            <Text dimColor>Force: !fast !std !deep !max</Text>
+            ) : (
+              <Text dimColor>{m === 'off' ? 'Using your own model and effort.' : 'Waiting for your next message.'}</Text>
+            )}
+
+            {(() => {
+              const total = c.light + c.standard + c.heavy
+              if (total === 0) return <Text dimColor>No messages routed yet.</Text>
+              const width = Math.max(10, (e.props?.bodyColumns ?? 36) - 6)
+              const cells = (n: number) => Math.round((n / total) * width)
+              const lw = cells(c.light)
+              const hw = cells(c.heavy)
+              const sw = Math.max(0, width - lw - hw)
+              const pct = (n: number) => `${Math.round((n / total) * 100)}%`
+              return (
+                <Box flexDirection="column">
+                  <Text>
+                    <Text color={TIER_COLOR.light}>{'█'.repeat(lw)}</Text>
+                    <Text color={TIER_COLOR.standard}>{'█'.repeat(sw)}</Text>
+                    <Text color={TIER_COLOR.heavy}>{'█'.repeat(hw)}</Text>
+                  </Text>
+                  <Text>
+                    <Text color={TIER_COLOR.light}>● </Text>
+                    <Text dimColor>light {c.light} ({pct(c.light)})  </Text>
+                    <Text color={TIER_COLOR.standard}>● </Text>
+                    <Text dimColor>std {c.standard} ({pct(c.standard)})  </Text>
+                    <Text color={TIER_COLOR.heavy}>● </Text>
+                    <Text dimColor>heavy {c.heavy} ({pct(c.heavy)})</Text>
+                  </Text>
+                </Box>
+              )
+            })()}
+
+            {lg.length > 0 && (
+              <Box flexDirection="column">
+                <Text dimColor bold>Recent</Text>
+                {lg.slice(-5).reverse().map(l => (
+                  <Text wrap="truncate-end">
+                    <Text color={TIER_COLOR[l.route.tier]}>● </Text>
+                    <Text>{EFFORT_LABEL[l.route.effort]}</Text>
+                    <Text dimColor>
+                      {l.who === 'main' ? '' : ` · agent on ${shortModel(l.route.model)}`} · {l.route.reason} ·{' '}
+                      {ago(now - l.at)} ago
+                    </Text>
+                  </Text>
+                ))}
+              </Box>
+            )}
+
+            <Text dimColor>Tip: start a message with !fast, !std, !deep or !max</Text>
           </Box>,
         )}
       </Box>
